@@ -44,18 +44,9 @@ EKOLOCO is built in **pure native SwiftUI & AppKit** linked to a thin Rust FFI b
 
 ## Screenshots
 
-Drop your macOS screenshots into `assets/screenshots/` and uncomment the block below to display them right on the repo page:
-
-<!--
 <p align="center">
-  <img src="assets/screenshots/now-playing.png" alt="Now Playing with synced lyrics" width="820" />
+  <img src="assets/screenshots/home.png" alt="EKOLOCO Home view" width="860" />
 </p>
-<p align="center">
-  <img src="assets/screenshots/artist-page.png" alt="Artist detail view" width="405" />
-  &nbsp;
-  <img src="assets/screenshots/library.png" alt="Unified library and search" width="405" />
-</p>
--->
 
 ## Architecture
 
@@ -101,5 +92,12 @@ bash scripts/package-dmg.sh 0.1.0
 
 EKOLOCO stands on the shoulders of two awesome projects:
 
-- **EKO Project (`ekologic` / `eko-main`)** — Provides the Rust bit-perfect audio engine (`eko-core`), Signal Path derivation, local library scanning/tagging, Navidrome Subsonic API conventions, and the YouTube Music Innertube playback and CDN fallback architecture.
-- **Apollo Cuttlefish (`apolo-cutefish`)** — Inspired the UX ergonomics, local `127.0.0.1` HTTP Range audio proxy design, syllable-weighted word-timing lyrics engine, atomic SHA-1 lyrics cache, and overall player polish.
+- **[EKO](https://github.com/reactivepixels/eko)** (`ekologic` / `eko-main`) — Provides the Rust bit-perfect audio engine (`eko-core`), Signal Path derivation, local library scanning/tagging, Navidrome Subsonic API conventions, and the YouTube Music Innertube playback and CDN fallback architecture (MIT License; see [`THIRD_PARTY_NOTICES/EKO-LICENSE`](THIRD_PARTY_NOTICES/EKO-LICENSE) and [`THIRD_PARTY_NOTICES/EKO-NOTICE`](THIRD_PARTY_NOTICES/EKO-NOTICE)).
+- **Apollo Cuttlefish (`apolo-cutefish`)** — Inspired the UX ergonomics, local `127.0.0.1` HTTP Range audio proxy design, syllable-weighted word-timing lyrics engine, atomic SHA-1 lyrics cache, and overall player polish (GPL-3.0 License).
+
+## License & Notices
+
+This is an independent, non-profit open-source project distributed under the **GNU General Public License v3.0** (see [`LICENSE`](LICENSE)).
+
+- Third-party MIT-licensed code from **EKO** (`Copyright (c) 2026 Reactive Pixels`) retains its original license and required brand notice in [`THIRD_PARTY_NOTICES/`](THIRD_PARTY_NOTICES/).
+- **Disclaimer:** This project is independent and is **not affiliated with, sponsored by, or endorsed by EKO or Reactive Pixels**. All rights to the EKO name, logo, and brand identity belong exclusively to Reactive Pixels.
