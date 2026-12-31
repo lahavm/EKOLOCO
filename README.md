@@ -47,6 +47,9 @@ EKOLOCO is built in **pure native SwiftUI & AppKit** linked to a thin Rust FFI b
 <p align="center">
   <img src="assets/screenshots/home.png" alt="EKOLOCO Home view" width="860" />
 </p>
+<p align="center">
+  <img src="assets/screenshots/now-playing.png" alt="EKOLOCO Now Playing with synced lyrics" width="860" />
+</p>
 
 ## Architecture
 
