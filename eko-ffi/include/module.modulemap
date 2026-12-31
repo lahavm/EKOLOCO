@@ -1,0 +1,5 @@
+module EkoFFI [system] {
+    header "eko_ffi.h"
+    link "eko_ffi"
+    export *
+}

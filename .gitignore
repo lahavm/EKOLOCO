@@ -1,0 +1,19 @@
+# SwiftPM
+.build/
+.swiftpm/
+Package.resolved
+
+# Rust FFI build artifacts
+eko-ffi/target/
+eko-ffi/lib/*.a
+
+# Packaging output
+dist/
+*.dmg
+*.app
+
+# macOS / Xcode
+.DS_Store
+*.xcuserstate
+xcuserdata/
+DerivedData/

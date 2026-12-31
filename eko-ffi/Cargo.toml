@@ -1,0 +1,13 @@
+[package]
+name = "eko-ffi"
+version = "0.1.0"
+edition = "2021"
+description = "Thin C-FFI bridge wrapping eko-core for the native macOS Swift app EKOLOCO."
+
+[lib]
+name = "eko_ffi"
+crate-type = ["staticlib"]
+
+[dependencies]
+eko-core = { path = "../../eko-main/src-tauri/crates/eko-core" }
+serde_json = "1"
