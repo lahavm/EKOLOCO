@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <code>v0.1.0</code> · <code>macOS 13.0+</code> · <code>SwiftUI + Rust</code> · <code>0 external SwiftPM deps</code> · <code>15 MB app / 5.9 MB DMG</code>
+  <code>v0.1.1</code> · <code>macOS 13.0+</code> · <code>SwiftUI + Rust</code> · <code>0 external SwiftPM deps</code> · <code>15 MB app / 5.9 MB DMG</code>
 </p>
 
 <p align="center">
@@ -63,7 +63,7 @@ flowchart LR
 
 ## Install from DMG
 
-1. Open the **Releases** tab on the right side of this GitHub repository and download **`EKOLOCO-0.1.0.dmg`** (5.9 MB).
+1. Open the **Releases** tab on the right side of this GitHub repository and download **`EKOLOCO-0.1.1.dmg`** (5.9 MB).
 2. Open the DMG and drag **EKOLOCO** into **Applications**.
 3. Because the `v0.1.0` build is ad-hoc signed, right-click **EKOLOCO** on first launch and choose **Open** (or allow it under **System Settings → Privacy & Security**).
 
