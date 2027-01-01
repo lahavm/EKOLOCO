@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <a href="#install-from-dmg"><strong>⬇ Download v0.1.0 (.dmg)</strong></a>
+  <a href="#install-from-dmg"><strong>⬇ Download v0.1.1 (.dmg)</strong></a>
   &nbsp;·&nbsp;
   <a href="#features">Features</a>
   &nbsp;·&nbsp;
