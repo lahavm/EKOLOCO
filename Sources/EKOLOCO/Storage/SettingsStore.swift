@@ -7,6 +7,7 @@ public enum SidebarTab: String, Codable, CaseIterable, Identifiable {
     case albums
     case artists
     case tracks
+    case navidrome
     case localFiles
     case youtube
     case favorites
@@ -23,6 +24,7 @@ public enum SidebarTab: String, Codable, CaseIterable, Identifiable {
         case .artists: return "music.mic"
         case .tracks: return "music.note.list"
         case .localFiles: return "folder.fill"
+        case .navidrome: return "server.rack"
         case .youtube: return "play.rectangle.fill"
         case .favorites: return "heart.fill"
         case .playlists: return "list.bullet.rectangle.fill"
@@ -38,6 +40,7 @@ public enum SidebarTab: String, Codable, CaseIterable, Identifiable {
         case .artists: return l.artists
         case .tracks: return l.tracks
         case .localFiles: return l.localFiles
+        case .navidrome: return l.navidrome
         case .youtube: return l.youtube
         case .favorites: return l.favorites
         case .playlists: return l.playlists
@@ -271,10 +274,14 @@ public final class SettingsStore: ObservableObject {
         self.navidromeUser = snap.navidromeUser
         self.localFolders = snap.localFolders
 
-        // Ensure any newly added tabs are appended
+        // Preserve saved tab order while placing newly introduced Navidrome beside other sources.
         var order = snap.sidebarOrder
         for tab in SidebarTab.allCases where !order.contains(tab) {
-            order.append(tab)
+            if tab == .navidrome, let localFilesIndex = order.firstIndex(of: .localFiles) {
+                order.insert(tab, at: localFilesIndex)
+            } else {
+                order.append(tab)
+            }
         }
         self.sidebarOrder = order
         self.hiddenTabs = Set(snap.hiddenTabs)

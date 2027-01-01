@@ -45,6 +45,7 @@ public struct LyricsView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let lyrics = appState.currentLyrics, !lyrics.lines.isEmpty {
                 let activeIndex = activeLineIndex(in: lyrics, posMs: posMs)
+                let songIsHebrew = lyrics.lines.contains(where: \.isHebrew)
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(spacing: 22) {
@@ -56,7 +57,8 @@ public struct LyricsView: View {
                                     isActive: idx == activeIndex,
                                     distance: dist,
                                     posMs: posMs,
-                                    synced: lyrics.synced
+                                    synced: lyrics.synced,
+                                    songIsHebrew: songIsHebrew
                                 )
                                 .id(idx)
                                 .contentShape(Rectangle())
@@ -85,11 +87,23 @@ public struct LyricsView: View {
                         .foregroundColor(.secondary)
                     Text(l.noLyrics)
                         .foregroundColor(.secondary)
-                    if !settings.enableOnlineArtistInfo {
-                        Button(l.openSettings) {
-                            appState.showSettingsSheet = true
+                    HStack(spacing: 10) {
+                        if let track = appState.currentTrack {
+                            Button {
+                                appState.loadLyrics(for: track, forceOnline: true)
+                            } label: {
+                                Label("Search Online", systemImage: "magnifyingglass")
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
                         }
-                        .buttonStyle(.bordered)
+                        if !settings.enableOnlineArtistInfo {
+                            Button(l.openSettings) {
+                                appState.showSettingsSheet = true
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -108,11 +122,21 @@ public struct LyricsView: View {
     }
 
     @ViewBuilder
-    private func lyricLineView(line: LyricLine, isActive: Bool, distance: Int, posMs: Int, synced: Bool) -> some View {
+    private func lyricLineView(
+        line: LyricLine,
+        isActive: Bool,
+        distance: Int,
+        posMs: Int,
+        synced: Bool,
+        songIsHebrew: Bool
+    ) -> some View {
         let accent = ThemePalette.accent(for: settings.theme)
-        let alignment: Alignment = line.isRightAligned ? .trailing : (line.isHebrew ? .trailing : .leading)
-        let layoutDir: LayoutDirection = line.isHebrew ? .rightToLeft : .leftToRight
-        let scaleAnchor: UnitPoint = (line.isHebrew || line.isRightAligned) ? .trailing : .leading
+        let isHebrew = line.isHebrew || songIsHebrew
+        let alignRight = isHebrew || line.isRightAligned
+        // Use explicit physical LTR coordinates on the outer frame so .trailing is always
+        // the physical right edge regardless of app UI language.
+        let frameAlignment: Alignment = alignRight ? .trailing : .leading
+        let scaleAnchor: UnitPoint = alignRight ? .trailing : .leading
 
         let lineOpacity: Double = {
             guard synced else { return 0.90 }
@@ -136,7 +160,8 @@ public struct LyricsView: View {
             } else {
                 wordFlowText(line: line, isActive: isActive, posMs: posMs, synced: synced, accent: accent)
                     .font(.system(size: isActive ? 30 : 23, weight: isActive ? .bold : .semibold, design: .rounded))
-                    .multilineTextAlignment(line.isRightAligned || line.isHebrew ? .trailing : .leading)
+                    .multilineTextAlignment(isHebrew ? .leading : (alignRight ? .trailing : .leading))
+                    .environment(\.layoutDirection, isHebrew ? .rightToLeft : .leftToRight)
                     .shadow(color: isActive ? accent.opacity(0.28) : .clear, radius: isActive ? 10 : 0, x: 0, y: 0)
                     .opacity(lineOpacity)
                     .blur(radius: blurRadius)
@@ -146,8 +171,8 @@ public struct LyricsView: View {
                     .animation(.easeOut(duration: 0.28), value: distance)
             }
         }
-        .frame(maxWidth: .infinity, alignment: alignment)
-        .environment(\.layoutDirection, layoutDir)
+        .frame(maxWidth: .infinity, alignment: frameAlignment)
+        .environment(\.layoutDirection, .leftToRight)
     }
 
     private func wordFlowText(line: LyricLine, isActive: Bool, posMs: Int, synced: Bool, accent: Color) -> Text {

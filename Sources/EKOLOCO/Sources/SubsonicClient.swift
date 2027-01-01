@@ -118,21 +118,35 @@ public final class SubsonicClient {
         ])
     }
 
-    public func fetchRecentAlbums(config: Config, size: Int = 24) async -> [AlbumItem] {
-        guard let sub = await requestJSON(config: config, path: "getAlbumList2", extra: [
-            URLQueryItem(name: "type", value: "newest"),
-            URLQueryItem(name: "size", value: String(size))
-        ]),
-              let list = sub["albumList2"] as? [String: Any],
-              let albums = list["album"] as? [[String: Any]] else {
-            return []
-        }
+    public struct ArtistSummary: Identifiable, Hashable {
+        public let id: String
+        public let name: String
+        public let albumCount: Int
+        public let artworkURL: String?
 
-        return albums.compactMap { a in
+        public init(id: String, name: String, albumCount: Int, artworkURL: String?) {
+            self.id = id
+            self.name = name
+            self.albumCount = albumCount
+            self.artworkURL = artworkURL
+        }
+    }
+
+    private func dictArray(_ value: Any?) -> [[String: Any]] {
+        if let array = value as? [[String: Any]] { return array }
+        if let single = value as? [String: Any] { return [single] }
+        return []
+    }
+
+    private func parseAlbums(_ albums: [[String: Any]], config: Config) -> [AlbumItem] {
+        albums.compactMap { a in
             guard let id = a["id"] as? String,
                   let name = a["name"] as? String else { return nil }
-            let artist = (a["artist"] as? String) ?? "Unknown Artist"
+            let artist = (a["artist"] as? String)
+                ?? (a["displayArtist"] as? String)
+                ?? "Unknown Artist"
             let coverId = (a["coverArt"] as? String) ?? id
+            let year = (a["year"] as? NSNumber)?.intValue ?? (a["year"] as? Int)
             return AlbumItem(
                 id: "nd:\(id)",
                 name: name,
@@ -140,10 +154,90 @@ public final class SubsonicClient {
                 source: .navidrome,
                 coverURL: coverArtURL(config: config, coverArtId: coverId),
                 coverPath: nil,
-                year: a["year"] as? Int,
+                year: year,
                 tracks: []
             )
         }
+    }
+
+    public func fetchRecentAlbums(config: Config, size: Int = 24) async -> [AlbumItem] {
+        guard let sub = await requestJSON(config: config, path: "getAlbumList2", extra: [
+            URLQueryItem(name: "type", value: "newest"),
+            URLQueryItem(name: "size", value: String(size))
+        ]),
+              let list = sub["albumList2"] as? [String: Any] else {
+            return []
+        }
+        return parseAlbums(dictArray(list["album"]), config: config)
+    }
+
+    /// Loads the complete Navidrome album library by paging through `getAlbumList2`
+    /// (alphabetical order, 500 albums per request as recommended by Subsonic).
+    public func fetchAllAlbums(config: Config, pageSize: Int = 500, maxAlbums: Int = 20000) async -> [AlbumItem] {
+        guard config.isValid else { return [] }
+        let size = max(1, min(pageSize, 500))
+        var result: [AlbumItem] = []
+        var seen = Set<String>()
+        var offset = 0
+
+        while result.count < maxAlbums {
+            guard let sub = await requestJSON(config: config, path: "getAlbumList2", extra: [
+                URLQueryItem(name: "type", value: "alphabeticalByName"),
+                URLQueryItem(name: "size", value: String(size)),
+                URLQueryItem(name: "offset", value: String(offset))
+            ]),
+                  let list = sub["albumList2"] as? [String: Any] else {
+                break
+            }
+            let rawAlbums = dictArray(list["album"])
+            if rawAlbums.isEmpty { break }
+
+            for album in parseAlbums(rawAlbums, config: config) where seen.insert(album.id).inserted {
+                result.append(album)
+                if result.count >= maxAlbums { break }
+            }
+            if rawAlbums.count < size { break }
+            offset += size
+        }
+        return result
+    }
+
+    /// Loads every artist from the Navidrome library via `getArtists`.
+    public func fetchAllArtists(config: Config) async -> [ArtistSummary] {
+        guard let sub = await requestJSON(config: config, path: "getArtists") else { return [] }
+        let indexes = dictArray((sub["artists"] as? [String: Any])?["index"])
+        var result: [ArtistSummary] = []
+        var seen = Set<String>()
+
+        for index in indexes {
+            for a in dictArray(index["artist"]) {
+                guard let id = a["id"] as? String,
+                      let name = (a["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !name.isEmpty else { continue }
+                let key = name.lowercased()
+                guard seen.insert(key).inserted else { continue }
+                let coverId = a["coverArt"] as? String
+                let artwork = coverId.flatMap { coverArtURL(config: config, coverArtId: $0, size: 300) }
+                    ?? (a["artistImageUrl"] as? String)
+                let albumCount = (a["albumCount"] as? NSNumber)?.intValue ?? (a["albumCount"] as? Int) ?? 0
+                result.append(ArtistSummary(id: id, name: name, albumCount: albumCount, artworkURL: artwork))
+            }
+        }
+        return result.sorted {
+            $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
+        }
+    }
+
+    /// Fetches all albums belonging to a Navidrome artist via `getArtist`.
+    public func fetchArtistAlbums(config: Config, artistId: String) async -> [AlbumItem] {
+        let rawId = artistId.hasPrefix("nd:") ? String(artistId.dropFirst(3)) : artistId
+        guard let sub = await requestJSON(config: config, path: "getArtist", extra: [
+            URLQueryItem(name: "id", value: rawId)
+        ]),
+              let artist = sub["artist"] as? [String: Any] else {
+            return []
+        }
+        return parseAlbums(dictArray(artist["album"]), config: config)
     }
 
     public func fetchAlbumTracks(config: Config, albumId: String) async -> [Track] {
@@ -169,6 +263,19 @@ public final class SubsonicClient {
         return songs.compactMap { parseSong($0, config: config) }
     }
 
+    /// Fetches songs similar to the given Subsonic track via `getSimilarSongs2`.
+    public func fetchSimilarSongs(config: Config, songId: String, count: Int = 25) async -> [Track] {
+        guard let sub = await requestJSON(config: config, path: "getSimilarSongs2", extra: [
+            URLQueryItem(name: "id", value: songId),
+            URLQueryItem(name: "count", value: String(count))
+        ]),
+              let container = sub["similarSongs2"] as? [String: Any],
+              let songs = container["song"] as? [[String: Any]] else {
+            return []
+        }
+        return songs.compactMap { parseSong($0, config: config) }
+    }
+
     public func searchSongs(config: Config, query: String, count: Int = 30) async -> [Track] {
         guard let sub = await requestJSON(config: config, path: "search3", extra: [
             URLQueryItem(name: "query", value: query),
@@ -181,6 +288,43 @@ public final class SubsonicClient {
             return []
         }
         return songs.compactMap { parseSong($0, config: config) }
+    }
+
+    /// Loads the complete Navidrome song library by paging through `search3` with an empty query
+    /// (500 songs per page). Falls back to `getRandomSongs` if the server returns nothing on page 0.
+    public func fetchAllSongs(config: Config, pageSize: Int = 500, maxSongs: Int = 50000) async -> [Track] {
+        guard config.isValid else { return [] }
+        let size = max(1, min(pageSize, 500))
+        var result: [Track] = []
+        var seen = Set<String>()
+        var offset = 0
+
+        while result.count < maxSongs {
+            guard let sub = await requestJSON(config: config, path: "search3", extra: [
+                URLQueryItem(name: "query", value: ""),
+                URLQueryItem(name: "songCount", value: String(size)),
+                URLQueryItem(name: "songOffset", value: String(offset)),
+                URLQueryItem(name: "albumCount", value: "0"),
+                URLQueryItem(name: "artistCount", value: "0")
+            ]),
+                  let searchResult = sub["searchResult3"] as? [String: Any] else {
+                break
+            }
+            let rawSongs = dictArray(searchResult["song"])
+            if rawSongs.isEmpty { break }
+
+            for track in rawSongs.compactMap({ parseSong($0, config: config) }) where seen.insert(track.id).inserted {
+                result.append(track)
+                if result.count >= maxSongs { break }
+            }
+            if rawSongs.count < size { break }
+            offset += size
+        }
+
+        if result.isEmpty {
+            return await fetchRandomSongs(config: config, size: 500)
+        }
+        return result
     }
 
     public struct ArtistInfo {
@@ -242,6 +386,9 @@ public final class SubsonicClient {
         guard let id = s["id"] as? String else { return nil }
         let title = (s["title"] as? String) ?? "Untitled"
         let artist = (s["artist"] as? String) ?? "Unknown Artist"
+        let albumArtist = (s["displayAlbumArtist"] as? String)
+            ?? (s["displayArtist"] as? String)
+            ?? (s["albumArtist"] as? String)
         let album = (s["album"] as? String) ?? ""
         let albumId = (s["albumId"] as? String).map { "nd:\($0)" }
         let duration = (s["duration"] as? NSNumber)?.doubleValue ?? 0
@@ -249,12 +396,20 @@ public final class SubsonicClient {
         let coverURL = coverId.flatMap { coverArtURL(config: config, coverArtId: $0) }
         let suffix = s["suffix"] as? String
 
+        let createdStr = s["created"] as? String
+        let createdDate: Date? = createdStr.flatMap {
+            let f = ISO8601DateFormatter()
+            f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            return f.date(from: $0) ?? ISO8601DateFormatter().date(from: $0)
+        }
+
         return Track(
             id: "nd:\(id)",
             title: title,
             artist: artist,
             album: album,
             albumId: albumId,
+            albumArtist: albumArtist,
             trackNumber: s["track"] as? Int,
             duration: duration,
             source: .navidrome,
@@ -263,7 +418,8 @@ public final class SubsonicClient {
             bitrate: s["bitRate"] as? Int,
             sampleRate: s["samplingRate"] as? Int,
             codec: suffix,
-            isDownloaded: false
+            isDownloaded: false,
+            dateAdded: createdDate
         )
     }
 }

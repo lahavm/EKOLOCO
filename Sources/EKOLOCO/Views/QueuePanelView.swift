@@ -32,8 +32,8 @@ public struct QueuePanelView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 List {
-                    ForEach(Array(appState.queue.enumerated()), id: \.offset) { idx, track in
-                        let isCurrent = idx == appState.queueIndex
+                    ForEach(appState.queue) { track in
+                        let isCurrent = appState.currentTrack?.id == track.id
                         HStack(spacing: 8) {
                             Image(systemName: "line.3.horizontal")
                                 .font(.system(size: 11, weight: .medium))
@@ -52,6 +52,7 @@ public struct QueuePanelView: View {
                             Spacer()
                             SourceBadge(track: track)
                         }
+                        .padding(.vertical, 1)
                         .contentShape(Rectangle())
                         .onTapGesture {
                             appState.playTrack(track, in: appState.queue)
@@ -65,6 +66,10 @@ public struct QueuePanelView: View {
                     }
                 }
                 .listStyle(.inset)
+                .transaction { txn in
+                    // Keep drag-to-reorder snappy without extra implicit layout animations
+                    txn.animation = nil
+                }
             }
         }
     }

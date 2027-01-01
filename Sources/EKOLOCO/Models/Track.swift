@@ -56,6 +56,8 @@ public struct Track: Identifiable, Codable, Hashable {
 
     /// True if a YouTube track is saved locally in `<Music>/EKOLOCO/YouTube Downloads`.
     public var isDownloaded: Bool
+    /// Optional date the track was added to Navidrome or created on disk.
+    public var dateAdded: Date?
 
     public init(
         id: String,
@@ -80,7 +82,8 @@ public struct Track: Identifiable, Codable, Hashable {
         replayGainAlbumDb: Double? = nil,
         replayGainTrackPeak: Double? = nil,
         replayGainAlbumPeak: Double? = nil,
-        isDownloaded: Bool = false
+        isDownloaded: Bool = false,
+        dateAdded: Date? = nil
     ) {
         self.id = id
         self.title = title
@@ -105,6 +108,7 @@ public struct Track: Identifiable, Codable, Hashable {
         self.replayGainTrackPeak = replayGainTrackPeak
         self.replayGainAlbumPeak = replayGainAlbumPeak
         self.isDownloaded = isDownloaded
+        self.dateAdded = dateAdded
     }
 
     public var formattedDuration: String {
@@ -127,6 +131,38 @@ public struct Track: Identifiable, Codable, Hashable {
 
     public var hasHebrewTitle: Bool { isLikelyHebrew(title) }
     public var hasHebrewArtist: Bool { isLikelyHebrew(artist) }
+}
+
+/// Shared helper for splitting combined artist strings on `,` and `&`.
+public enum ArtistNames {
+    /// Splits a combined artist string on `,` and `&`, trimming whitespace and deduplicating.
+    public static func split(_ raw: String) -> [String] {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        var seen = Set<String>()
+        var result: [String] = []
+        let parts = trimmed.components(separatedBy: CharacterSet(charactersIn: ",&"))
+        for part in parts {
+            let name = part.trimmingCharacters(in: .whitespacesAndNewlines)
+            let key = name.lowercased()
+            if !name.isEmpty && seen.insert(key).inserted {
+                result.append(name)
+            }
+        }
+        return result
+    }
+
+    /// Returns the first individual artist name from a combined string.
+    public static func primary(from raw: String) -> String {
+        split(raw).first ?? raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Returns true if any individual artist in `raw` matches `target` (case-insensitive).
+    public static func contains(_ target: String, in raw: String) -> Bool {
+        let needle = target.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !needle.isEmpty else { return false }
+        return split(raw).contains { $0.lowercased() == needle }
+    }
 }
 
 /// Grouped album representation for cover grids and album detail pages.

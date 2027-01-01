@@ -55,6 +55,9 @@ public struct SettingsView: View {
 
                 privacyTab(l)
                     .tabItem { Label(l.privacy, systemImage: "hand.raised") }
+
+                aboutTab(l)
+                    .tabItem { Label(l.about, systemImage: "info.circle") }
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
@@ -262,6 +265,106 @@ public struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    private func aboutTab(_ l: L10n) -> some View {
+        let accent = ThemePalette.accent(for: settings.theme)
+        let version = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.1.1"
+        let githubURL = URL(string: "https://github.com/lahavm/EKOLOCO")!
+
+        return ScrollView {
+            VStack(spacing: 18) {
+                Spacer(minLength: 12)
+
+                EKOLOCOMark(size: 88, showSquircle: true)
+                    .shadow(color: .black.opacity(0.18), radius: 10, x: 0, y: 4)
+
+                VStack(spacing: 5) {
+                    Text("EKOLOCO")
+                        .font(.system(size: 26, weight: .bold, design: .rounded))
+                        .tracking(1.0)
+
+                    Text("Version \(version)")
+                        .font(.system(size: 13, weight: .medium, design: .monospaced))
+                        .foregroundColor(.secondary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 3)
+                        .background(accent.opacity(0.12), in: Capsule())
+                }
+
+                Text(settings.language == .hebrew
+                     ? "נגן מוזיקה מאוחד עבור קבצים מקומיים, Navidrome ו-YouTube Music עם מנוע שמע Bit-Perfect."
+                     : "Unified music player for Local Files, Navidrome, and YouTube Music with a bit-perfect audio engine.")
+                    .font(.callout)
+                    .foregroundColor(.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 420)
+
+                VStack(spacing: 8) {
+                    aboutRow(
+                        icon: "waveform",
+                        title: settings.language == .hebrew ? "מנוע שמע" : "Audio Engine",
+                        value: "eko-core (Rust FFI)"
+                    )
+                    Divider().opacity(0.4)
+                    aboutRow(
+                        icon: "server.rack",
+                        title: settings.language == .hebrew ? "מקורות נתמכים" : "Sources",
+                        value: "Local · Navidrome · YouTube Music"
+                    )
+                    Divider().opacity(0.4)
+                    aboutRow(
+                        icon: "text.bubble",
+                        title: settings.language == .hebrew ? "מילים" : "Lyrics",
+                        value: "Local LRC · LRCLIB (Synced & Plain)"
+                    )
+                }
+                .padding(14)
+                .frame(maxWidth: 440)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(Color.primary.opacity(0.05))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75)
+                )
+
+                Link(destination: githubURL) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "arrow.up.right.square")
+                            .font(.system(size: 13, weight: .semibold))
+                        Text("GitHub — lahavm/EKOLOCO")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 7)
+                    .background(accent.opacity(0.12), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .foregroundColor(accent)
+
+                Spacer(minLength: 8)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 24)
+            .padding(.vertical, 16)
+        }
+    }
+
+    private func aboutRow(icon: String, title: String, value: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(ThemePalette.accent(for: settings.theme))
+                .frame(width: 20)
+            Text(title)
+                .font(.subheadline)
+                .foregroundColor(.secondary)
+            Spacer()
+            Text(value)
+                .font(.subheadline.weight(.medium))
+        }
     }
 
     private func chooseMusicFolder() {

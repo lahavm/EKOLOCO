@@ -42,16 +42,70 @@ public final class LyricsService {
     }
 
     private func fetchFromLRCLIB(track: Track) async -> CachedLyrics? {
-        var comp = URLComponents(string: "https://lrclib.net/api/get")
-        var items: [URLQueryItem] = [
-            URLQueryItem(name: "artist_name", value: track.artist),
+        let primaryArtist = Self.primaryArtist(from: track.artist)
+
+        // 1. Exact lookup via /api/get
+        if let exact = await fetchLRCLIBGet(
+            artist: track.artist,
+            title: track.title,
+            album: track.album,
+            duration: track.duration
+        ) {
+            return exact
+        }
+
+        // 2. Retry /api/get with primary artist and no album (helps multi-artist / compilation tags)
+        if primaryArtist != track.artist || !track.album.isEmpty {
+            if let fallback = await fetchLRCLIBGet(
+                artist: primaryArtist,
+                title: track.title,
+                album: nil,
+                duration: track.duration
+            ) {
+                return fallback
+            }
+        }
+
+        // 3. Fuzzy search via /api/search?q=...
+        let query = [track.title, primaryArtist]
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        if !query.isEmpty,
+           let searched = await fetchLRCLIBSearch(
+               queryItems: [URLQueryItem(name: "q", value: query)],
+               targetTitle: track.title,
+               targetArtist: primaryArtist,
+               targetDuration: track.duration
+           ) {
+            return searched
+        }
+
+        // 4. Structured search via /api/search?track_name=...&artist_name=...
+        var structuredItems: [URLQueryItem] = [
             URLQueryItem(name: "track_name", value: track.title)
         ]
-        if !track.album.isEmpty && track.album != "YouTube Downloads" && track.album != "Local Library" {
-            items.append(URLQueryItem(name: "album_name", value: track.album))
+        if !primaryArtist.isEmpty {
+            structuredItems.append(URLQueryItem(name: "artist_name", value: primaryArtist))
         }
-        if track.duration > 0 {
-            items.append(URLQueryItem(name: "duration", value: String(Int(track.duration.rounded()))))
+        return await fetchLRCLIBSearch(
+            queryItems: structuredItems,
+            targetTitle: track.title,
+            targetArtist: primaryArtist,
+            targetDuration: track.duration
+        )
+    }
+
+    private func fetchLRCLIBGet(artist: String, title: String, album: String?, duration: Double) async -> CachedLyrics? {
+        var comp = URLComponents(string: "https://lrclib.net/api/get")
+        var items: [URLQueryItem] = [
+            URLQueryItem(name: "artist_name", value: artist),
+            URLQueryItem(name: "track_name", value: title)
+        ]
+        if let album, !album.isEmpty && album != "YouTube Downloads" && album != "Local Library" && album != "Navidrome Downloads" {
+            items.append(URLQueryItem(name: "album_name", value: album))
+        }
+        if duration > 0 {
+            items.append(URLQueryItem(name: "duration", value: String(Int(duration.rounded()))))
         }
         comp?.queryItems = items
 
@@ -63,23 +117,111 @@ public final class LyricsService {
             return nil
         }
 
-        if let synced = json["syncedLyrics"] as? String, !synced.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-           let parsed = Self.parseLRC(synced, totalDurationMs: Int(track.duration * 1000), source: "LRCLIB") {
+        return Self.parseLRCLIBItem(json, totalDurationMs: Int(duration * 1000))
+    }
+
+    private func fetchLRCLIBSearch(
+        queryItems: [URLQueryItem],
+        targetTitle: String,
+        targetArtist: String,
+        targetDuration: Double
+    ) async -> CachedLyrics? {
+        var comp = URLComponents(string: "https://lrclib.net/api/search")
+        comp?.queryItems = queryItems
+
+        guard let url = comp?.url,
+              let (data, resp) = try? await session.data(from: url),
+              let http = resp as? HTTPURLResponse,
+              (200...299).contains(http.statusCode),
+              let results = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]],
+              !results.isEmpty else {
+            return nil
+        }
+
+        let normTitle = targetTitle.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        let normArtist = targetArtist.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let ranked = results
+            .filter { item in
+                let synced = (item["syncedLyrics"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let plain = (item["plainLyrics"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                return !synced.isEmpty || !plain.isEmpty
+            }
+            .map { item -> (item: [String: Any], score: Int) in
+                var score = 0
+                let synced = (item["syncedLyrics"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                if !synced.isEmpty { score += 50 }
+
+                let itemTitle = (item["trackName"] as? String ?? "").lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+                let itemArtist = (item["artistName"] as? String ?? "").lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+
+                if itemTitle == normTitle {
+                    score += 40
+                } else if itemTitle.contains(normTitle) || normTitle.contains(itemTitle) {
+                    score += 20
+                }
+
+                if !normArtist.isEmpty {
+                    if itemArtist == normArtist {
+                        score += 30
+                    } else if itemArtist.contains(normArtist) || normArtist.contains(itemArtist) {
+                        score += 15
+                    }
+                }
+
+                if targetDuration > 0, let itemDur = item["duration"] as? Double {
+                    let diff = abs(itemDur - targetDuration)
+                    if diff <= 3 {
+                        score += 25
+                    } else if diff <= 8 {
+                        score += 12
+                    } else if diff > 25 {
+                        score -= 20
+                    }
+                }
+                return (item, score)
+            }
+            .sorted { $0.score > $1.score }
+
+        guard let best = ranked.first, best.score >= 30 else { return nil }
+        return Self.parseLRCLIBItem(best.item, totalDurationMs: Int(targetDuration * 1000))
+    }
+
+    private static func parseLRCLIBItem(_ json: [String: Any], totalDurationMs: Int) -> CachedLyrics? {
+        if let synced = json["syncedLyrics"] as? String,
+           !synced.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           let parsed = parseLRC(synced, totalDurationMs: totalDurationMs, source: "LRCLIB") {
             return parsed
         }
 
-        if let plain = json["plainLyrics"] as? String, !plain.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if let plain = json["plainLyrics"] as? String,
+           !plain.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             let lines = plain.components(separatedBy: .newlines).map { line in
                 LyricLine(
                     startMs: 0,
                     endMs: 0,
-                    words: line.split(whereSeparator: { $0.isWhitespace }).map { LyricWord(text: String($0), startMs: 0, endMs: 0) }
+                    words: line.split(whereSeparator: { $0.isWhitespace }).map {
+                        LyricWord(text: String($0), startMs: 0, endMs: 0)
+                    }
                 )
             }
             return CachedLyrics(synced: false, byWord: false, source: "LRCLIB", lines: lines)
         }
-
         return nil
+    }
+
+    private static func primaryArtist(from raw: String) -> String {
+        let separators = [",", "&", " feat. ", " ft. ", " featuring ", " x ", " X "]
+        var result = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        for sep in separators {
+            if let range = result.range(of: sep, options: .caseInsensitive) {
+                let candidate = String(result[..<range.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !candidate.isEmpty {
+                    result = candidate
+                }
+            }
+        }
+        return result
     }
 
     public static func parseLRC(_ text: String, totalDurationMs: Int, source: String) -> CachedLyrics? {

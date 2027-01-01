@@ -33,14 +33,25 @@ public struct NowPlayingView: View {
                                 .font(.system(size: 24, weight: .bold))
                                 .multilineTextAlignment(.center)
                                 .lineLimit(2)
-                            Button {
-                                appState.openArtist(track.artist)
-                            } label: {
-                                Text(track.artist)
-                                    .font(.system(size: 17, weight: .medium))
-                                    .foregroundColor(.secondary)
+                            let artistNames = ArtistNames.split(track.artist)
+                            HStack(spacing: 0) {
+                                ForEach(Array(artistNames.enumerated()), id: \.offset) { idx, name in
+                                    Button {
+                                        appState.openArtist(name)
+                                    } label: {
+                                        Text(name)
+                                            .font(.system(size: 17, weight: .medium))
+                                            .foregroundColor(.secondary)
+                                    }
+                                    .buttonStyle(.plain)
+                                    if idx < artistNames.count - 1 {
+                                        Text(", ")
+                                            .font(.system(size: 17, weight: .medium))
+                                            .foregroundColor(.secondary)
+                                    }
+                                }
                             }
-                            .buttonStyle(.plain)
+                            .lineLimit(2)
                             if !track.album.isEmpty {
                                 Text(track.album)
                                     .font(.subheadline)
@@ -75,9 +86,16 @@ public struct NowPlayingView: View {
 
                             if isDownloadable {
                                 if isDownloading {
-                                    ProgressView()
-                                        .controlSize(.small)
-                                        .frame(width: 28, height: 28)
+                                    HStack(spacing: 5) {
+                                        ProgressView()
+                                            .controlSize(.mini)
+                                        Text("Saving…")
+                                            .font(.system(size: 11, weight: .semibold))
+                                            .foregroundColor(.secondary)
+                                    }
+                                    .padding(.horizontal, 10)
+                                    .frame(height: 28)
+                                    .background(Color.primary.opacity(0.07), in: Capsule())
                                 } else {
                                     Button {
                                         if isDownloaded {
@@ -86,11 +104,17 @@ public struct NowPlayingView: View {
                                             appState.downloadTrack(track)
                                         }
                                     } label: {
-                                        Image(systemName: isDownloaded ? "checkmark.circle.fill" : "arrow.down.circle")
-                                            .font(.system(size: 16, weight: .semibold))
-                                            .foregroundColor(isDownloaded ? accent : .secondary)
-                                            .frame(width: 28, height: 28)
-                                            .background(Color.primary.opacity(0.07), in: Circle())
+                                        HStack(spacing: 5) {
+                                            Image(systemName: isDownloaded ? "checkmark.circle.fill" : "arrow.down.circle")
+                                                .font(.system(size: 14, weight: .semibold))
+                                                .foregroundColor(isDownloaded ? accent : .secondary)
+                                            Text(isDownloaded ? l.saved : "Download")
+                                                .font(.system(size: 11, weight: .semibold))
+                                                .foregroundColor(isDownloaded ? .primary : .secondary)
+                                        }
+                                        .padding(.horizontal, 10)
+                                        .frame(height: 28)
+                                        .background(Color.primary.opacity(0.07), in: Capsule())
                                     }
                                     .buttonStyle(.plain)
                                     .help(isDownloaded ? l.removeDownload : "Download")

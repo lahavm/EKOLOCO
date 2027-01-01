@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Unified mixed playlists view allowing Local, Navidrome, and YouTube tracks in the same list (Feature #4).
 public struct PlaylistsView: View {
@@ -9,6 +10,8 @@ public struct PlaylistsView: View {
     @State private var showingNewSheet = false
     @State private var newName = ""
     @State private var newDesc = ""
+    @State private var renamingPlaylist: UnifiedPlaylist?
+    @State private var dropTargetPlaylistId: String?
 
     public init() {}
 
@@ -50,8 +53,33 @@ public struct PlaylistsView: View {
                             }
                             Spacer()
                         }
+                        .padding(.vertical, 2)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(dropTargetPlaylistId == pl.id
+                                      ? ThemePalette.accent(for: settings.theme).opacity(0.18)
+                                      : Color.clear)
+                        )
                         .tag(pl.id)
+                        .onDrop(
+                            of: [TrackDragDrop.contentType],
+                            isTargeted: Binding(
+                                get: { dropTargetPlaylistId == pl.id },
+                                set: { targeted in
+                                    if targeted {
+                                        dropTargetPlaylistId = pl.id
+                                    } else if dropTargetPlaylistId == pl.id {
+                                        dropTargetPlaylistId = nil
+                                    }
+                                }
+                            )
+                        ) { providers in
+                            dropTrack(from: providers, into: pl.id)
+                        }
                         .contextMenu {
+                            Button(l.renamePlaylist) {
+                                renamingPlaylist = pl
+                            }
                             Button(l.deletePlaylist, role: .destructive) {
                                 playlistStore.deletePlaylist(id: pl.id)
                                 if appState.selectedPlaylistId == pl.id {
@@ -101,6 +129,20 @@ public struct PlaylistsView: View {
                             }
                         }
                         Spacer()
+                        Menu {
+                            Button(l.renamePlaylist) {
+                                renamingPlaylist = active
+                            }
+                            Button(l.deletePlaylist, role: .destructive) {
+                                playlistStore.deletePlaylist(id: active.id)
+                                appState.selectedPlaylistId = playlistStore.playlists.first?.id
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis.circle")
+                                .font(.title3)
+                        }
+                        .menuStyle(.borderlessButton)
+                        .fixedSize()
                     }
                     .padding(24)
 
@@ -108,10 +150,20 @@ public struct PlaylistsView: View {
 
                     List {
                         ForEach(active.tracks) { track in
-                            TrackRowView(track: track, context: active.tracks)
+                            TrackRowView(
+                                track: track,
+                                context: active.tracks,
+                                isDraggable: false,
+                                onRemoveFromPlaylist: {
+                                    playlistStore.removeTrack(id: track.id, from: active.id)
+                                }
+                            )
                         }
                         .onDelete { offsets in
                             playlistStore.removeTrack(at: offsets, from: active.id)
+                        }
+                        .onMove { source, destination in
+                            playlistStore.moveTracks(from: source, to: destination, in: active.id)
                         }
                     }
                     .listStyle(.inset(alternatesRowBackgrounds: true))
@@ -152,5 +204,59 @@ public struct PlaylistsView: View {
             .padding(20)
             .frame(width: 340)
         }
+        .sheet(item: $renamingPlaylist) { pl in
+            RenamePlaylistSheet(playlist: pl) { newName in
+                playlistStore.renamePlaylist(id: pl.id, to: newName)
+            }
+        }
+    }
+
+    private func dropTrack(from providers: [NSItemProvider], into playlistId: String) -> Bool {
+        TrackDragDrop.loadTrack(from: providers) { track in
+            guard let track else { return }
+            playlistStore.addTrack(track, to: playlistId)
+        }
+    }
+}
+
+/// Shared rename sheet used from both Playlists and the sidebar playlist list.
+struct RenamePlaylistSheet: View {
+    let playlist: UnifiedPlaylist
+    let onSave: (String) -> Void
+
+    @EnvironmentObject private var settings: SettingsStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var name: String
+
+    init(playlist: UnifiedPlaylist, onSave: @escaping (String) -> Void) {
+        self.playlist = playlist
+        self.onSave = onSave
+        _name = State(initialValue: playlist.name)
+    }
+
+    var body: some View {
+        let l = settings.l10n
+        VStack(alignment: .leading, spacing: 14) {
+            Text(l.renamePlaylist).font(.headline)
+            TextField(l.playlistName, text: $name)
+                .textFieldStyle(.roundedBorder)
+                .onSubmit { save() }
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }
+                Button(l.rename) { save() }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(20)
+        .frame(width: 340)
+    }
+
+    private func save() {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        onSave(trimmed)
+        dismiss()
     }
 }

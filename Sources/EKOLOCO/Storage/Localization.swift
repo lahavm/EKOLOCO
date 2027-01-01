@@ -66,8 +66,16 @@ public struct L10n {
     public var addToPlaylist: String { t("Add to Playlist", "הוסף לפלייליסט") }
     public var playNext: String { t("Play Next", "נגן הבא") }
     public var addToQueue: String { t("Add to Queue", "הוסף לתור") }
+    public var createStation: String { t("Create Station", "צור תחנה") }
     public var newPlaylist: String { t("New Playlist", "פלייליסט חדש") }
     public var deletePlaylist: String { t("Delete Playlist", "מחק פלייליסט") }
+    public var renamePlaylist: String { t("Rename Playlist", "שנה שם פלייליסט") }
+    public var removeFromPlaylist: String { t("Remove from Playlist", "הסר מהפלייליסט") }
+    public var playlistName: String { t("Playlist Name", "שם הפלייליסט") }
+    public var rename: String { t("Rename", "שנה שם") }
+    public var sortBy: String { t("Sort", "מיון") }
+    public var year: String { t("Year", "שנה") }
+    public var noArtists: String { t("No artists found.", "לא נמצאו אמנים.") }
     public var playAll: String { t("Play All", "נגן הכל") }
     public var shuffle: String { t("Shuffle", "ערבוב") }
 
@@ -137,6 +145,7 @@ public struct L10n {
     public var audioAndEQ: String { t("Audio & EQ", "שמע ואקולייזר") }
     public var navidrome: String { t("Navidrome", "Navidrome") }
     public var privacy: String { t("Privacy", "פרטיות") }
+    public var about: String { t("About", "אודות") }
     public var appearance: String { t("Appearance", "מראה") }
     public var language: String { t("Language", "שפה") }
     public var theme: String { t("Theme", "ערכת נושא") }
@@ -176,6 +185,7 @@ public struct L10n {
     public var done: String { t("Done", "סיום") }
     public var close: String { t("Close", "סגור") }
     public var librarySection: String { t("Library", "ספרייה") }
-    public var sourcesSection: String { t("Discover & Playback", "גילוי והשמעה") }
+    public var sourcesSection: String { t("Sources", "מקורות") }
+    public var collectionsSection: String { t("Collections", "אוספים") }
     public var playlistsSection: String { t("Playlists", "פלייליסטים") }
 }

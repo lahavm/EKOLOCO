@@ -4,6 +4,7 @@ import SwiftUI
 public struct PlayerBarView: View {
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var settings: SettingsStore
+    @EnvironmentObject private var playlistStore: PlaylistStore
     @State private var isScrubbing = false
     @State private var scrubValue: Double = 0
     @State private var isHoveringLCD = false
@@ -123,6 +124,7 @@ public struct PlayerBarView: View {
         .padding(.vertical, 8)
         .frame(height: 58)
         .background(.bar)
+        .environment(\.layoutDirection, .leftToRight)
     }
 
     private func lcdCenterPill(accent: Color) -> some View {
@@ -189,6 +191,19 @@ public struct PlayerBarView: View {
                     .frame(height: 10)
                 }
                 .frame(maxWidth: .infinity)
+
+                let liked = playlistStore.isFavorite(track)
+                Button {
+                    playlistStore.toggleFavorite(track)
+                } label: {
+                    Image(systemName: liked ? "heart.fill" : "heart")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundColor(liked ? accent : .secondary)
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(liked ? "Remove from Favorites" : settings.l10n.favorites)
 
                 Text(formatTime(displayedPos))
                     .font(.system(size: 9.5, design: .monospaced))

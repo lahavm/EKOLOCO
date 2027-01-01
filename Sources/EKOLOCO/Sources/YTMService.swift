@@ -38,6 +38,104 @@ public final class YTMService {
         return await searchSongs(query: q, language: language)
     }
 
+    /// Builds a radio/station queue starting from a seed track using YouTube Music's `next`
+    /// endpoint (`playlistId: "RDAMVM<videoId>"` matching `apolo-cutefish`'s `fetchRadio`).
+    /// For local or Navidrome tracks without a `videoId`, resolves the matching YouTube track first.
+    public func fetchStationTracks(for track: Track, language: String = "en") async -> [Track] {
+        var seedVideoId = track.videoId
+        if seedVideoId == nil || seedVideoId?.isEmpty == true {
+            let query = "\(track.artist) \(track.title)".trimmingCharacters(in: .whitespacesAndNewlines)
+            if let match = await searchSongs(query: query, language: language).first {
+                seedVideoId = match.videoId
+            }
+        }
+
+        if let vid = seedVideoId, !vid.isEmpty {
+            let body: [String: Any] = [
+                "playlistId": "RDAMVM\(vid)",
+                "params": "wAEB8gECeAE%3D",
+                "enablePersistentPlaylistPanel": true,
+                "isAudioOnly": true,
+                "tunerSettingValue": "AUTOMIX_SETTING_NORMAL"
+            ]
+            if let root = await client.post(
+                endpoint: "next",
+                body: body,
+                profile: InnertubeClient.webRemix,
+                language: language
+            ) {
+                var found: [Track] = []
+                var seen = Set<String>([track.id, "yt:\(vid)"])
+                Self.collectStationItems(in: root, into: &found, seen: &seen)
+                if !found.isEmpty {
+                    print("[YTMService] Radio for \(track.title) (\(vid)): \(found.count) tracks")
+                    return found
+                }
+            }
+        }
+
+        // Fallback: search by artist
+        let hits = await searchSongs(query: track.artist, language: language)
+        return hits.filter { $0.id != track.id }
+    }
+
+    private static func collectStationItems(in node: Any, into out: inout [Track], seen: inout Set<String>) {
+        if let dict = node as? [String: Any] {
+            if let wrapper = dict["playlistPanelVideoWrapperRenderer"] as? [String: Any],
+               let primary = wrapper["primaryRenderer"] as? [String: Any],
+               let item = primary["playlistPanelVideoRenderer"] as? [String: Any],
+               let track = parsePanelVideoRenderer(item),
+               seen.insert(track.id).inserted {
+                out.append(track)
+                return
+            }
+            if let item = dict["playlistPanelVideoRenderer"] as? [String: Any],
+               let track = parsePanelVideoRenderer(item),
+               seen.insert(track.id).inserted {
+                out.append(track)
+                return
+            }
+            for value in dict.values {
+                collectStationItems(in: value, into: &out, seen: &seen)
+            }
+        } else if let arr = node as? [Any] {
+            for elem in arr {
+                collectStationItems(in: elem, into: &out, seen: &seen)
+            }
+        }
+    }
+
+    private static func parsePanelVideoRenderer(_ item: [String: Any]) -> Track? {
+        guard let vid = item["videoId"] as? String, !vid.isEmpty else { return nil }
+        let titleRuns = (item["title"] as? [String: Any])?["runs"] as? [[String: Any]] ?? []
+        let title = titleRuns.compactMap { $0["text"] as? String }.joined().trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { return nil }
+
+        let bylineRuns = ((item["shortBylineText"] as? [String: Any])?["runs"] as? [[String: Any]])
+            ?? ((item["longBylineText"] as? [String: Any])?["runs"] as? [[String: Any]])
+            ?? []
+        let artist = bylineRuns.first?["text"] as? String ?? "YouTube Music"
+
+        let lengthRuns = (item["lengthText"] as? [String: Any])?["runs"] as? [[String: Any]] ?? []
+        let duration = lengthRuns.first?["text"].flatMap { $0 as? String }.flatMap { parseDuration($0) } ?? 0
+
+        let thumbs = (item["thumbnail"] as? [String: Any])?["thumbnails"] as? [[String: Any]] ?? []
+        let coverURL = upgradeThumbnailURL(thumbs.last?["url"] as? String)
+
+        return Track(
+            id: "yt:\(vid)",
+            title: title,
+            artist: artist,
+            album: "",
+            duration: duration,
+            source: .youtube,
+            videoId: vid,
+            coverURL: coverURL,
+            codec: "aac",
+            isDownloaded: false
+        )
+    }
+
     /// Fetches a real artist biography paragraph from YouTube Music via `search` → `browse`
     /// using the existing `InnertubeClient` (`WEB_REMIX`).
     public func fetchArtistBio(artistName: String, language: String = "en") async -> String? {

@@ -33,8 +33,10 @@ public final class AppState: ObservableObject {
     // Libraries
     @Published public var localTracks: [Track] = []
     @Published public var navidromeAlbums: [AlbumItem] = []
+    @Published public var navidromeArtists: [SubsonicClient.ArtistSummary] = []
     @Published public var navidromeTracks: [Track] = []
     @Published public var navidromeOnline: Bool = false
+    @Published public var isLoadingNavidrome: Bool = false
     @Published public var isScanningLocal: Bool = false
 
     // YouTube & Global Search
@@ -78,6 +80,7 @@ public final class AppState: ObservableObject {
     }
 
     private var pollTimer: Timer?
+    private var lyricsTask: Task<Void, Never>?
     private var cancellables = Set<AnyCancellable>()
     private var hasStartedAnyPlayback = false
     private var autoSkipStreak = 0
@@ -122,6 +125,7 @@ public final class AppState: ObservableObject {
 
     deinit {
         pollTimer?.invalidate()
+        lyricsTask?.cancel()
         audioProxy.stop()
     }
 
@@ -350,6 +354,62 @@ public final class AppState: ObservableObject {
         playlistStore.saveQueue(queue, index: queueIndex)
     }
 
+    /// Starts playing the chosen track immediately, then populates the queue with similar songs
+    /// from Navidrome (`getSimilarSongs2`), YouTube Music (`RDAMVM` radio), and local library matches.
+    public func createStation(from seed: Track) {
+        playTrack(seed, in: [seed])
+        statusMessage = "Creating station for \(seed.title)..."
+        let lang = settings.language.rawValue
+        let ytEnabled = settings.enableYouTube
+        let ndOnline = navidromeOnline
+        let cfg = SubsonicClient.Config(
+            baseURL: settings.navidromeURL,
+            username: settings.navidromeUser,
+            password: settings.navidromePassword()
+        )
+        let localSnapshot = localTracks
+
+        Task {
+            var similar: [Track] = []
+            var seen = Set<String>([seed.id])
+
+            if ndOnline, let songId = seed.subsonicId {
+                let ndSimilar = await subsonic.fetchSimilarSongs(config: cfg, songId: songId, count: 25)
+                for t in ndSimilar where seen.insert(t.id).inserted {
+                    similar.append(t)
+                }
+            }
+
+            if ytEnabled && similar.count < 15 {
+                let ytSimilar = await ytm.fetchStationTracks(for: seed, language: lang)
+                for t in ytSimilar where seen.insert(t.id).inserted {
+                    similar.append(t)
+                }
+            }
+
+            if similar.count < 10 {
+                let localMatches = localSnapshot.filter {
+                    $0.id != seed.id && (
+                        $0.artist.localizedCaseInsensitiveContains(seed.artist) ||
+                        (!seed.album.isEmpty && $0.album.localizedCaseInsensitiveContains(seed.album))
+                    )
+                }.shuffled()
+                for t in localMatches where seen.insert(t.id).inserted {
+                    similar.append(t)
+                }
+            }
+
+            guard currentTrack?.id == seed.id else { return }
+            let stationQueue = [seed] + Array(similar.prefix(30))
+            queue = stationQueue
+            queueIndex = 0
+            playlistStore.saveQueue(queue, index: 0)
+            statusMessage = similar.isEmpty
+                ? "No similar tracks found for \(seed.title)."
+                : "Station started: \(seed.title) (\(similar.prefix(30).count) similar songs)"
+        }
+    }
+
     public func removeFromQueue(at offsets: IndexSet) {
         queue.remove(atOffsets: offsets)
         if queue.isEmpty {
@@ -427,6 +487,8 @@ public final class AppState: ObservableObject {
         persistPlaybackPosition()
         pollTimer?.invalidate()
         pollTimer = nil
+        lyricsTask?.cancel()
+        lyricsTask = nil
         audioProxy.stop()
         cancellables.removeAll()
     }
@@ -589,16 +651,31 @@ public final class AppState: ObservableObject {
         )
         guard cfg.isValid else {
             navidromeOnline = false
+            navidromeAlbums = []
+            navidromeArtists = []
+            navidromeTracks = []
             return
         }
+        isLoadingNavidrome = true
+        defer { isLoadingNavidrome = false }
+
         let ok = await subsonic.ping(config: cfg)
         navidromeOnline = ok
         guard ok else { return }
 
-        async let albums = subsonic.fetchRecentAlbums(config: cfg, size: 24)
-        async let songs = subsonic.fetchRandomSongs(config: cfg, size: 40)
+        async let albums = subsonic.fetchAllAlbums(config: cfg)
+        async let artists = subsonic.fetchAllArtists(config: cfg)
+        async let songs = subsonic.fetchAllSongs(config: cfg)
         navidromeAlbums = await albums
+        navidromeArtists = await artists
         navidromeTracks = await songs
+    }
+
+    public func navidromeArtist(named name: String) -> SubsonicClient.ArtistSummary? {
+        let key = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !key.isEmpty else { return nil }
+        return navidromeArtists.first { $0.name.lowercased() == key }
+            ?? navidromeArtists.first { $0.name.lowercased().contains(key) || key.contains($0.name.lowercased()) }
     }
 
     public func loadAlbumTracks(for album: AlbumItem) async -> [Track] {
@@ -736,21 +813,27 @@ public final class AppState: ObservableObject {
         Task { await rescanLocalLibrary() }
     }
 
-    public func loadLyrics(for track: Track) {
+    public func loadLyrics(for track: Track, forceOnline: Bool = false) {
+        lyricsTask?.cancel()
         isLoadingLyrics = true
         currentLyrics = nil
-        Task {
-            let loaded = await lyricsService.loadLyrics(for: track, allowOnline: settings.enableOnlineArtistInfo)
-            guard currentTrack?.id == track.id else { return }
-            currentLyrics = loaded
-            isLoadingLyrics = false
+        lyricsTask = Task { [weak self] in
+            guard let self else { return }
+            let loaded = await self.lyricsService.loadLyrics(
+                for: track,
+                allowOnline: forceOnline || self.settings.enableOnlineArtistInfo
+            )
+            guard !Task.isCancelled, self.currentTrack?.id == track.id else { return }
+            self.currentLyrics = loaded
+            self.isLoadingLyrics = false
         }
     }
 
     // MARK: - Unified Computed Views
 
     public var allTracks: [Track] {
-        var combined = localTracks + navidromeTracks
+        var seen = Set<String>()
+        var combined = (localTracks + navidromeTracks).filter { seen.insert($0.id).inserted }
         if let filter = sourceFilter {
             combined = combined.filter { $0.source == filter }
         }

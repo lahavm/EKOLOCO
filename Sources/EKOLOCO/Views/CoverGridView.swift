@@ -6,27 +6,70 @@ public struct CoverGridView: View {
 
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var settings: SettingsStore
+    @State private var sort: AlbumSort = .title
+
+    private enum AlbumSort: String, CaseIterable {
+        case title
+        case artist
+        case year
+    }
 
     public init(albums: [AlbumItem], showSourceFilter: Bool = true) {
         self.albums = albums
         self.showSourceFilter = showSourceFilter
     }
 
+    private var sortedAlbums: [AlbumItem] {
+        switch sort {
+        case .title:
+            return albums.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        case .artist:
+            return albums.sorted {
+                let cmp = $0.artist.localizedCaseInsensitiveCompare($1.artist)
+                if cmp != .orderedSame { return cmp == .orderedAscending }
+                return $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
+            }
+        case .year:
+            return albums.sorted {
+                let y0 = $0.year ?? -1
+                let y1 = $1.year ?? -1
+                if y0 != y1 { return y0 > y1 }
+                return $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
+            }
+        }
+    }
+
     public var body: some View {
         let l = settings.l10n
+        let displayed = sortedAlbums
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                HStack {
+                HStack(spacing: 10) {
                     Text(l.albums)
                         .font(.largeTitle.bold())
+                    Text("(\(displayed.count))")
+                        .font(.title3)
+                        .foregroundColor(.secondary)
                     Spacer()
+                    Menu {
+                        Picker(l.sortBy, selection: $sort) {
+                            Text(l.title).tag(AlbumSort.title)
+                            Text(l.artist).tag(AlbumSort.artist)
+                            Text(l.year).tag(AlbumSort.year)
+                        }
+                    } label: {
+                        Label(l.sortBy, systemImage: "arrow.up.arrow.down")
+                            .font(.caption)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
                     if showSourceFilter {
                         SourceFilterBar()
                     }
                 }
 
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 165, maximum: 210), spacing: 20)], spacing: 24) {
-                    ForEach(albums) { album in
+                    ForEach(displayed) { album in
                         VStack(alignment: .leading, spacing: 6) {
                             ZStack(alignment: .topLeading) {
                                 ArtworkView(

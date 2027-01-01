@@ -10,6 +10,7 @@ public struct ArtistDetailView: View {
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var settings: SettingsStore
     @State private var remoteTracks: [Track] = []
+    @State private var remoteArtistAlbums: [AlbumItem] = []
     @State private var artistInfo: SubsonicClient.ArtistInfo? = nil
     @State private var ytmBio: String? = nil
     @State private var bioExpanded = false
@@ -23,8 +24,8 @@ public struct ArtistDetailView: View {
     private var matchingLocalAndND: [Track] {
         let pool = appState.localTracks + appState.navidromeTracks
         return pool.filter {
-            $0.artist.localizedCaseInsensitiveContains(artistName) ||
-            ($0.albumArtist?.localizedCaseInsensitiveContains(artistName) == true)
+            ArtistNames.contains(artistName, in: $0.artist) ||
+            ($0.albumArtist.map { ArtistNames.contains(artistName, in: $0) } ?? false)
         }
     }
 
@@ -38,10 +39,15 @@ public struct ArtistDetailView: View {
     }
 
     private var artistAlbums: [AlbumItem] {
+        var combined: [AlbumItem] = []
+        var seenIds = Set<String>()
         let pool = appState.allAlbums.filter {
-            $0.artist.localizedCaseInsensitiveContains(artistName)
+            ArtistNames.contains(artistName, in: $0.artist)
         }
-        if !pool.isEmpty { return pool }
+        for album in pool + remoteArtistAlbums where seenIds.insert(album.id).inserted {
+            combined.append(album)
+        }
+        if !combined.isEmpty { return combined }
         let grouped = Dictionary(grouping: allArtistTracks.filter { !$0.album.isEmpty }) { $0.album }
         return grouped.compactMap { name, tracks in
             guard let first = tracks.first else { return nil }
@@ -245,6 +251,7 @@ public struct ArtistDetailView: View {
             bioExpanded = false
             artistInfo = nil
             ytmBio = nil
+            remoteArtistAlbums = []
             var found: [Track] = []
             if appState.navidromeOnline {
                 let cfg = SubsonicClient.Config(
@@ -253,10 +260,16 @@ public struct ArtistDetailView: View {
                     password: appState.settings.navidromePassword()
                 )
                 async let bioTask = appState.subsonic.fetchArtistInfo(config: cfg, artistName: artistName)
-                async let songsTask = appState.subsonic.searchSongs(config: cfg, query: artistName, count: 30)
+                async let songsTask = appState.subsonic.searchSongs(config: cfg, query: artistName, count: 100)
+                if let artistId = appState.navidromeArtist(named: artistName)?.id {
+                    remoteArtistAlbums = await appState.subsonic.fetchArtistAlbums(config: cfg, artistId: artistId)
+                }
                 artistInfo = await bioTask
                 let ndHits = await songsTask
-                found.append(contentsOf: ndHits.filter { $0.artist.localizedCaseInsensitiveContains(artistName) })
+                found.append(contentsOf: ndHits.filter {
+                    ArtistNames.contains(artistName, in: $0.artist) ||
+                    ($0.albumArtist.map { ArtistNames.contains(artistName, in: $0) } ?? false)
+                })
             }
             if appState.settings.enableYouTube {
                 async let ytSongsTask = appState.ytm.searchSongs(query: artistName, language: appState.settings.language.rawValue)

@@ -5,15 +5,27 @@ public struct ContentView: View {
     @EnvironmentObject private var settings: SettingsStore
     @EnvironmentObject private var playlistStore: PlaylistStore
 
+    @AppStorage("ekoloco.sidebarWidth") private var sidebarWidth: Double = 240
+    @State private var dragStartWidth: Double? = nil
+    @State private var isHoveringResizeHandle = false
+    @State private var cursorPushed = false
+
+    private let minSidebarWidth: Double = 180
+    private let maxSidebarWidth: Double = 420
+    private let defaultSidebarWidth: Double = 240
+
     public init() {}
 
     public var body: some View {
         let trimmedSearch = appState.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        NavigationSplitView {
+        HStack(spacing: 0) {
             SidebarView()
-                .navigationSplitViewColumnWidth(min: 200, ideal: 225, max: 280)
-        } detail: {
+                .frame(width: min(max(sidebarWidth, minSidebarWidth), maxSidebarWidth))
+                .background(Color(nsColor: .windowBackgroundColor))
+
+            sidebarResizeHandle
+
             VStack(spacing: 0) {
                 HStack(spacing: 0) {
                     Group {
@@ -36,8 +48,9 @@ public struct ContentView: View {
                 Divider()
                 PlayerBarView()
             }
-            .navigationTitle("")
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .environment(\.layoutDirection, settings.language.layoutDirection)
         .sheet(isPresented: $appState.showSettingsSheet) {
             SettingsView()
                 .environmentObject(appState)
@@ -51,6 +64,56 @@ public struct ContentView: View {
                 .environmentObject(appState.downloadManager)
                 .environment(\.layoutDirection, settings.language.layoutDirection)
         }
+    }
+
+    private var sidebarResizeHandle: some View {
+        let isActive = isHoveringResizeHandle || dragStartWidth != nil
+        let isRTL = settings.language.layoutDirection == .rightToLeft
+
+        return ZStack {
+            Rectangle()
+                .fill(isActive ? ThemePalette.accent(for: settings.theme).opacity(0.6) : Color(nsColor: .separatorColor))
+                .frame(width: isActive ? 2 : 1)
+        }
+        .frame(width: 7)
+        .frame(maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .onHover { hovering in
+            isHoveringResizeHandle = hovering
+            if hovering && !cursorPushed {
+                cursorPushed = true
+                NSCursor.resizeLeftRight.push()
+            } else if !hovering && cursorPushed {
+                cursorPushed = false
+                NSCursor.pop()
+            }
+        }
+        .onDisappear {
+            if cursorPushed {
+                cursorPushed = false
+                NSCursor.pop()
+            }
+        }
+        .gesture(
+            DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                .onChanged { value in
+                    if dragStartWidth == nil {
+                        dragStartWidth = min(max(sidebarWidth, minSidebarWidth), maxSidebarWidth)
+                    }
+                    let base = dragStartWidth ?? sidebarWidth
+                    let delta = isRTL ? -value.translation.width : value.translation.width
+                    sidebarWidth = min(max(base + delta, minSidebarWidth), maxSidebarWidth)
+                }
+                .onEnded { _ in
+                    dragStartWidth = nil
+                }
+        )
+        .onTapGesture(count: 2) {
+            withAnimation(.easeInOut(duration: 0.18)) {
+                sidebarWidth = defaultSidebarWidth
+            }
+        }
+        .help("Drag to resize sidebar (double-click to reset)")
     }
 
     @ViewBuilder
@@ -77,6 +140,8 @@ public struct ContentView: View {
                     tracks: appState.allTracks,
                     showSourceFilter: true
                 )
+            case .navidrome:
+                CoverGridView(albums: appState.navidromeAlbums, showSourceFilter: false)
             case .localFiles:
                 TrackTableView(
                     title: settings.l10n.localFiles,
@@ -108,6 +173,14 @@ private struct GlobalSearchResultsView: View {
     let query: String
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var settings: SettingsStore
+
+    private struct ArtistResult: Identifiable {
+        let id: String
+        let name: String
+        let sampleTrack: Track?
+        let coverURL: String?
+        let score: Int
+    }
 
     var body: some View {
         let l = settings.l10n
@@ -183,9 +256,18 @@ private struct GlobalSearchResultsView: View {
 
                                 ScrollView(.horizontal, showsIndicators: false) {
                                     HStack(spacing: 16) {
-                                        ForEach(artistMatches, id: \.name) { artist in
+                                        ForEach(artistMatches) { artist in
                                             VStack(spacing: 6) {
-                                                ArtworkView(track: artist.sampleTrack, size: 96, cornerRadius: 48)
+                                                if let sample = artist.sampleTrack {
+                                                    ArtworkView(track: sample, size: 96, cornerRadius: 48)
+                                                } else {
+                                                    ArtworkView(
+                                                        coverURL: artist.coverURL,
+                                                        coverPath: nil,
+                                                        size: 96,
+                                                        cornerRadius: 48
+                                                    )
+                                                }
                                                 Text(artist.name)
                                                     .font(.subheadline.weight(.semibold))
                                                     .lineLimit(1)
@@ -305,17 +387,37 @@ private struct GlobalSearchResultsView: View {
         }
     }
 
-    private func matchedArtists(local: [Track], nd: [Track], yt: [Track], q: String) -> [(name: String, sampleTrack: Track, score: Int)] {
+    private func matchedArtists(local: [Track], nd: [Track], yt: [Track], q: String) -> [ArtistResult] {
         let pool = local + nd + yt
         var seen = Set<String>()
-        var out: [(name: String, sampleTrack: Track, score: Int)] = []
+        var out: [ArtistResult] = []
         for track in pool {
             let name = track.artist.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !name.isEmpty, name.localizedCaseInsensitiveContains(q) else { continue }
             let key = name.lowercased()
             guard seen.insert(key).inserted else { continue }
             let score = textScore(name, q: q) + sourceBonus(track.source)
-            out.append((name: name, sampleTrack: track, score: score))
+            out.append(ArtistResult(
+                id: key,
+                name: name,
+                sampleTrack: track,
+                coverURL: track.coverURL,
+                score: score
+            ))
+        }
+        for artist in appState.navidromeArtists {
+            let name = artist.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty, name.localizedCaseInsensitiveContains(q) else { continue }
+            let key = name.lowercased()
+            guard seen.insert(key).inserted else { continue }
+            let score = textScore(name, q: q) + sourceBonus(.navidrome)
+            out.append(ArtistResult(
+                id: key,
+                name: name,
+                sampleTrack: nil,
+                coverURL: artist.artworkURL,
+                score: score
+            ))
         }
         return out.sorted { $0.score > $1.score }
     }

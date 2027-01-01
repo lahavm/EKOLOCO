@@ -1,24 +1,33 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
-/// Native macOS sidebar where the selected tab uses the exact active theme accent color,
-/// and the Bit-Perfect status seal sits on the bottom-left (like EKOLogic).
+/// Solid macOS sidebar where the selected tab uses the exact active theme accent color.
+/// Built with ScrollView + LazyVStack so rows never suffer from macOS List `.sidebar`
+/// transparency bleed-through or `.listRowBackground` selection artifacts.
 public struct SidebarView: View {
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var settings: SettingsStore
     @EnvironmentObject private var playlistStore: PlaylistStore
     @State private var showSignalPopover = false
+    @State private var renamingPlaylist: UnifiedPlaylist?
+    @State private var dropTargetPlaylistId: String?
+    @State private var hoveredRowId: String?
 
     public init() {}
 
     public var body: some View {
         let l = settings.l10n
         let accent = ThemePalette.accent(for: settings.theme)
-        // Lyrics lives inside Now Playing; hide YouTube Music tab when Innertube is disabled
+        // Lyrics lives inside Now Playing; hide YouTube Music tab when Innertube is disabled.
         let visibleTabs = settings.sidebarOrder.filter {
             $0 != .lyrics &&
             ($0 != .youtube || settings.enableYouTube) &&
             !settings.hiddenTabs.contains($0)
         }
+        let libraryTabs = visibleTabs.filter { [.home, .albums, .artists, .tracks].contains($0) }
+        let sourceTabs = visibleTabs.filter { [.navidrome, .localFiles, .youtube].contains($0) }
+        let collectionTabs = visibleTabs.filter { [.favorites, .playlists].contains($0) }
+        let showsNowPlaying = visibleTabs.contains(.nowPlaying)
 
         VStack(spacing: 0) {
             EKOLOCOLogoHeader()
@@ -58,93 +67,49 @@ public struct SidebarView: View {
             .padding(.top, 2)
             .padding(.bottom, 8)
 
-            List {
-                Section(l.librarySection) {
-                ForEach(visibleTabs) { tab in
-                    let isSelected = appState.selectedTab == tab && appState.selectedAlbum == nil && appState.selectedArtistName == nil
-                    Button {
-                        appState.selectedAlbum = nil
-                        appState.selectedArtistName = nil
-                        appState.selectedTab = tab
-                    } label: {
-                        Label(tab.title(l), systemImage: tab.systemImage)
-                            .foregroundColor(isSelected ? .white : .primary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.vertical, 2)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .listRowBackground(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .fill(isSelected ? accent : Color.clear)
-                            .padding(.horizontal, 6)
-                    )
-                    .contextMenu {
-                        Button(l.hideTab, role: .destructive) {
-                            settings.hideTab(tab)
-                            if appState.selectedTab == tab,
-                               let first = visibleTabs.first(where: { $0 != tab }) {
-                                appState.selectedTab = first
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 14) {
+                    if !libraryTabs.isEmpty {
+                        sidebarSection(l.librarySection) {
+                            ForEach(libraryTabs) { tab in
+                                sidebarTabRow(tab, visibleTabs: visibleTabs, accent: accent)
                             }
                         }
-                        if !settings.hiddenTabs.isEmpty {
-                            Button(l.restoreTabs) {
-                                settings.restoreAllTabs()
+                    }
+
+                    if !sourceTabs.isEmpty {
+                        sidebarSection(l.sourcesSection) {
+                            ForEach(sourceTabs) { tab in
+                                sidebarTabRow(tab, visibleTabs: visibleTabs, accent: accent)
                             }
                         }
-                        Button(l.resetSidebar) {
-                            settings.resetSidebar()
+                    }
+
+                    if !collectionTabs.isEmpty || !playlistStore.playlists.isEmpty {
+                        sidebarSection(l.collectionsSection) {
+                            ForEach(collectionTabs) { tab in
+                                sidebarTabRow(tab, visibleTabs: visibleTabs, accent: accent)
+                            }
+
+                            ForEach(playlistStore.playlists) { pl in
+                                playlistRow(pl, accent: accent, l: l)
+                            }
                         }
                     }
                 }
-                .onMove { source, destination in
-                    let moved = source.map { visibleTabs[$0] }
-                    let targetTab = destination < visibleTabs.count ? visibleTabs[destination] : nil
-                    var order = settings.sidebarOrder
-                    order.removeAll { moved.contains($0) }
-                    if let targetTab, let idx = order.firstIndex(of: targetTab) {
-                        order.insert(contentsOf: moved, at: idx)
-                    } else {
-                        order.append(contentsOf: moved)
-                    }
-                    settings.sidebarOrder = order
-                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
             }
-
-            if !playlistStore.playlists.isEmpty {
-                Section(l.playlistsSection) {
-                    ForEach(playlistStore.playlists) { pl in
-                        let isSelected = appState.selectedTab == .playlists && appState.selectedPlaylistId == pl.id && appState.selectedAlbum == nil && appState.selectedArtistName == nil
-                        Button {
-                            appState.selectedAlbum = nil
-                            appState.selectedArtistName = nil
-                            appState.selectedPlaylistId = pl.id
-                            appState.selectedTab = .playlists
-                        } label: {
-                            Label(pl.name, systemImage: "music.note.list")
-                                .foregroundColor(isSelected ? .white : .primary)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.vertical, 2)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .listRowBackground(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(isSelected ? accent : Color.clear)
-                                .padding(.horizontal, 6)
-                        )
-                    }
-                }
-            }
-
-            }
-            .listStyle(.sidebar)
 
             Divider()
                 .opacity(0.6)
 
-            // Pinned bottom-left footer: Bit-Perfect seal, Navidrome status, and Settings
+            // Pinned footer: Now Playing, audio status, and Settings.
             VStack(alignment: .leading, spacing: 10) {
+                if showsNowPlaying {
+                    footerNowPlayingRow(visibleTabs: visibleTabs, accent: accent)
+                }
+
                 Button {
                     showSignalPopover.toggle()
                 } label: {
@@ -189,6 +154,206 @@ public struct SidebarView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
+        }
+        .background(Color(nsColor: .windowBackgroundColor))
+        .sheet(item: $renamingPlaylist) { pl in
+            RenamePlaylistSheet(playlist: pl) { newName in
+                playlistStore.renamePlaylist(id: pl.id, to: newName)
+            }
+            .environmentObject(settings)
+        }
+    }
+
+    @ViewBuilder
+    private func sidebarSection<Content: View>(
+        _ title: String,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundColor(.secondary)
+                .padding(.horizontal, 8)
+                .padding(.bottom, 2)
+            content()
+        }
+    }
+
+    private func sidebarTabRow(_ tab: SidebarTab, visibleTabs: [SidebarTab], accent: Color) -> some View {
+        let l = settings.l10n
+        let rowId = "tab:\(tab.rawValue)"
+        let isSelected: Bool = {
+            guard appState.selectedTab == tab,
+                  appState.selectedAlbum == nil,
+                  appState.selectedArtistName == nil else { return false }
+            // Only highlight the Playlists tab itself when no specific playlist is selected.
+            if tab == .playlists {
+                return appState.selectedPlaylistId == nil
+            }
+            return true
+        }()
+        let isHovered = hoveredRowId == rowId
+
+        return Button {
+            appState.selectedAlbum = nil
+            appState.selectedArtistName = nil
+            if tab == .playlists {
+                appState.selectedPlaylistId = nil
+            }
+            appState.selectedTab = tab
+        } label: {
+            Label(tab.title(l), systemImage: tab.systemImage)
+                .font(.system(size: 13, weight: isSelected ? .medium : .regular))
+                .foregroundColor(isSelected ? .white : .primary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(isSelected ? accent : (isHovered ? Color.primary.opacity(0.06) : Color.clear))
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            if hovering {
+                hoveredRowId = rowId
+            } else if hoveredRowId == rowId {
+                hoveredRowId = nil
+            }
+        }
+        .contextMenu {
+            tabContextMenu(tab, visibleTabs: visibleTabs, l: l)
+        }
+    }
+
+    private func playlistRow(_ pl: UnifiedPlaylist, accent: Color, l: L10n) -> some View {
+        let rowId = "pl:\(pl.id)"
+        let isSelected = appState.selectedTab == .playlists &&
+            appState.selectedPlaylistId == pl.id &&
+            appState.selectedAlbum == nil &&
+            appState.selectedArtistName == nil
+        let isDropTarget = dropTargetPlaylistId == pl.id
+        let isHovered = hoveredRowId == rowId
+
+        return Button {
+            appState.selectedAlbum = nil
+            appState.selectedArtistName = nil
+            appState.selectedPlaylistId = pl.id
+            appState.selectedTab = .playlists
+        } label: {
+            Label(pl.name, systemImage: "music.note.list")
+                .font(.system(size: 13, weight: isSelected ? .medium : .regular))
+                .foregroundColor(isSelected ? .white : .primary)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(
+                            isDropTarget ? accent.opacity(0.28)
+                            : isSelected ? accent
+                            : isHovered ? Color.primary.opacity(0.06)
+                            : Color.clear
+                        )
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            if hovering {
+                hoveredRowId = rowId
+            } else if hoveredRowId == rowId {
+                hoveredRowId = nil
+            }
+        }
+        .onDrop(
+            of: [TrackDragDrop.contentType],
+            isTargeted: Binding(
+                get: { dropTargetPlaylistId == pl.id },
+                set: { targeted in
+                    if targeted {
+                        dropTargetPlaylistId = pl.id
+                    } else if dropTargetPlaylistId == pl.id {
+                        dropTargetPlaylistId = nil
+                    }
+                }
+            )
+        ) { providers in
+            TrackDragDrop.loadTrack(from: providers) { track in
+                guard let track else { return }
+                playlistStore.addTrack(track, to: pl.id)
+            }
+        }
+        .contextMenu {
+            Button(l.renamePlaylist) {
+                renamingPlaylist = pl
+            }
+            Button(l.deletePlaylist, role: .destructive) {
+                playlistStore.deletePlaylist(id: pl.id)
+                if appState.selectedPlaylistId == pl.id {
+                    appState.selectedPlaylistId = nil
+                }
+            }
+        }
+    }
+
+    private func footerNowPlayingRow(visibleTabs: [SidebarTab], accent: Color) -> some View {
+        let l = settings.l10n
+        let tab: SidebarTab = .nowPlaying
+        let rowId = "tab:nowPlaying"
+        let isSelected = appState.selectedTab == tab && appState.selectedAlbum == nil && appState.selectedArtistName == nil
+        let isHovered = hoveredRowId == rowId
+
+        return Button {
+            appState.selectedAlbum = nil
+            appState.selectedArtistName = nil
+            appState.selectedTab = tab
+        } label: {
+            Label(tab.title(l), systemImage: tab.systemImage)
+                .font(.system(size: 13, weight: isSelected ? .medium : .regular))
+                .foregroundColor(isSelected ? .white : .primary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(isSelected ? accent : (isHovered ? Color.primary.opacity(0.06) : Color.clear))
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            if hovering {
+                hoveredRowId = rowId
+            } else if hoveredRowId == rowId {
+                hoveredRowId = nil
+            }
+        }
+        .contextMenu {
+            tabContextMenu(tab, visibleTabs: visibleTabs, l: l)
+        }
+    }
+
+    @ViewBuilder
+    private func tabContextMenu(_ tab: SidebarTab, visibleTabs: [SidebarTab], l: L10n) -> some View {
+        Button(l.hideTab, role: .destructive) {
+            settings.hideTab(tab)
+            if appState.selectedTab == tab,
+               let first = visibleTabs.first(where: { $0 != tab }) {
+                appState.selectedAlbum = nil
+                appState.selectedArtistName = nil
+                appState.selectedTab = first
+            }
+        }
+        if !settings.hiddenTabs.isEmpty {
+            Button(l.restoreTabs) {
+                settings.restoreAllTabs()
+            }
+        }
+        Button(l.resetSidebar) {
+            settings.resetSidebar()
         }
     }
 }

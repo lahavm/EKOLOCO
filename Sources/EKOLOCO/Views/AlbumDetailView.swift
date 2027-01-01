@@ -40,14 +40,25 @@ public struct AlbumDetailView: View {
                         .font(.largeTitle.bold())
                         .lineLimit(2)
 
-                    Button {
-                        appState.openArtist(album.artist)
-                    } label: {
-                        Text(album.artist)
-                            .font(.title3)
-                            .foregroundColor(.secondary)
+                    let artistNames = ArtistNames.split(album.artist)
+                    HStack(spacing: 0) {
+                        ForEach(Array(artistNames.enumerated()), id: \.offset) { idx, name in
+                            Button {
+                                appState.openArtist(name)
+                            } label: {
+                                Text(name)
+                                    .font(.title3)
+                                    .foregroundColor(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                            if idx < artistNames.count - 1 {
+                                Text(", ")
+                                    .font(.title3)
+                                    .foregroundColor(.secondary)
+                            }
+                        }
                     }
-                    .buttonStyle(.plain)
+                    .lineLimit(2)
 
                     if let year = album.year {
                         Text(String(year))
